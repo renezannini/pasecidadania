@@ -75,12 +75,13 @@ function driveApi(string $method,string $url,string $token,?string $body=null,ar
 }
 function createDriveFolder(string $name,?string $parent,string $token): string {
     $meta=['name'=>$name,'mimeType'=>'application/vnd.google-apps.folder']; if ($parent) $meta['parents']=[$parent];
-    $r=driveApi('POST','https://www.googleapis.com/drive/v3/files?fields=id',$token,encode($meta),['Content-Type: application/json']); return (string)($r['id']??'');
+    $r=driveApi('POST','https://www.googleapis.com/drive/v3/files?fields=id&supportsAllDrives=true',$token,encode($meta),['Content-Type: application/json']);
+    if (empty($r['id'])) fail('Não foi possível criar a pasta no Drive.',502); return (string)$r['id'];
 }
 function ensureDriveFolder(string $name,?string $parent,string $token): string {
     $safe=str_replace(["\\","'"],["\\\\","\\'"],$name); $q="name = '".$safe."' and mimeType = 'application/vnd.google-apps.folder' and trashed = false";
     if($parent)$q.=" and '".str_replace("'","\\'",$parent)."' in parents";
-    $found=driveApi('GET','https://www.googleapis.com/drive/v3/files?'.http_build_query(['q'=>$q,'spaces'=>'drive','fields'=>'files(id)','pageSize'=>1]),$token);
+    $found=driveApi('GET','https://www.googleapis.com/drive/v3/files?'.http_build_query(['q'=>$q,'spaces'=>'drive','fields'=>'files(id)','pageSize'=>1,'supportsAllDrives'=>'true','includeItemsFromAllDrives'=>'true']),$token);
     return (string)($found['files'][0]['id']??createDriveFolder($name,$parent,$token));
 }
 function ensureDriveRoot(?string $token=null): string {
@@ -88,10 +89,29 @@ function ensureDriveRoot(?string $token=null): string {
     $id=createDriveFolder($r['drive_folder_name']?:'PASE - Documentos',null,$token); if (!$id) fail('Não foi possível criar a pasta principal no Drive.',502);
     query('UPDATE system_settings SET drive_folder_id=? WHERE id=1',[$id]); return $id;
 }
-function uploadPathToDrive(string $path,string $name,string $mime,?string $clientId=null,string $area='Clientes'): string {
-    $token=googleAccessToken(); $root=ensureDriveRoot($token); $folder=ensureDriveFolder($area,$root,$token);
-    if ($clientId) { $c=clientPayload($clientId); $folder=ensureDriveFolder(($c['code']??$clientId).' - '.($c['name']??'Cliente'),$folder,$token); }
-    $meta=['name'=>$name,'parents'=>[$folder]]; $ch=curl_init('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id');
+function treeDriveParent(string $url): string {
+    $url=clientDriveUrl($url); $parts=parse_url($url); $id='';
+    if (($parts['host']??'')!=='drive.google.com') fail('Cadastre o link de uma pasta do Google Drive no requerente.');
+    if (preg_match('~^/drive/(?:u/\d+/)?folders/([A-Za-z0-9_-]+)(?:/)?$~',$parts['path']??'',$m)) $id=$m[1];
+    elseif (in_array($parts['path']??'',['/open','/folderview'],true)) { parse_str($parts['query']??'',$q); $id=is_string($q['id']??null)?$q['id']:''; }
+    if (!preg_match('/^[A-Za-z0-9_-]{10,190}$/',$id)) fail('Cadastre o link de uma pasta do Google Drive no requerente.');
+    return $id;
+}
+function treeDriveFolder(string $clientId,string $person,string $token): string {
+    $parent=treeDriveParent((string)(clientPayload($clientId)['driveUrl']??''));
+    try { $meta=driveApi('GET','https://www.googleapis.com/drive/v3/files/'.rawurlencode($parent).'?fields=id,mimeType,trashed,capabilities(canAddChildren)&supportsAllDrives=true',$token); }
+    catch (AppError $e) { fail('A conta conectada na PASE não conseguiu acessar a pasta do requerente. Verifique o link e a autorização dessa pasta no Google Drive.',409); }
+    if (($meta['mimeType']??'')!=='application/vnd.google-apps.folder'||($meta['trashed']??false)||!($meta['capabilities']['canAddChildren']??false)) fail('A pasta do requerente não permite o envio de documentos pela conta conectada.',409);
+    return ensureDriveFolder($person,$parent,$token);
+}
+function uploadPathToDrive(string $path,string $name,string $mime,?string $clientId=null,string $area='Clientes',?string $treePerson=null): string {
+    $token=googleAccessToken();
+    if ($treePerson!==null) { if (!$clientId) fail('Informe o requerente.'); $folder=treeDriveFolder($clientId,$treePerson,$token); }
+    else {
+        $root=ensureDriveRoot($token); $folder=ensureDriveFolder($area,$root,$token);
+        if ($clientId) { $c=clientPayload($clientId); $folder=ensureDriveFolder(($c['code']??$clientId).' - '.($c['name']??'Cliente'),$folder,$token); }
+    }
+    $meta=['name'=>$name,'parents'=>[$folder]]; $ch=curl_init('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id&supportsAllDrives=true');
     $post=['metadata'=>new CURLStringFile(encode($meta),'metadata.json','application/json; charset=UTF-8'),'file'=>new CURLFile($path,$mime,$name)];
     curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$post,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>300,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
     $body=curl_exec($ch); $status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE); curl_close($ch); $data=json_decode((string)$body,true);

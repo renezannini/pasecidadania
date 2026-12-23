@@ -83,7 +83,9 @@ function validate(string $e, string $id, array $d, array $u, ?array $old): array
         if ($d['contract']===3 && (($d['research']&&!$d['research']['delivered'])||($d['passport']&&!$d['passport']['completed']))) fail('Conclua os serviços antes de encerrar o contrato.');
         break;
     case 'documents':
-        keys($d,['id','client','name','person','service','status','date','note','size','fileId','url']);
+        keys($d,['id','client','name','person','service','status','date','note','size','fileId','url','treeIndex']);
+        if (isset($old['treeIndex'])) { $d['treeIndex']=$old['treeIndex']; $d['person']=$old['person']; $d['service']='pesquisa'; }
+        else { if (isset($d['treeIndex'])) fail('Envie o documento pela pessoa da árvore.'); unset($d['treeIndex']); }
         foreach(['name','person'] as $k) $d[$k]=txt($d[$k]??'',190,true);
         $d['service']=choice($d['service'],['pesquisa','passaporte']); $c=clientPayload($cid); if (!($d['service']==='pesquisa'?$c['research']:$c['passport'])) fail('O cliente não possui este serviço.');
         $d['status']=choice($d['status'],['Aguardando envio','Recebido','Atualizar','Conferido']); $d['date']=day($d['date']??''); $d['note']=txt($d['note']??'',1000); $d['size']=txt($d['size']??'',40);

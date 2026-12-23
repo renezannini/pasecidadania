@@ -53,3 +53,19 @@ progressForm=function(...args){businessProgressForm(...args);const form=document
 const businessLegacyPassportForm=editPassport;
 editPassport=function(id){businessLegacyPassportForm(id);const form=document.getElementById('modalForm');if(form?.elements.owner){const owner=form.elements.owner;owner.disabled=true;form.querySelector('.modal-body').insertAdjacentHTML('afterbegin',`<input type="hidden" name="owner" value="${esc(owner.value)}"><div class="pill-row">${btn('Responsáveis por etapa','handoff-new',handoffKey({entity:'passport',id}))}${safeDriveLink(client(id))}</div><p class="small muted">Trocas de responsável dependem do aceite da solicitação.</p>`);}};
 actions['edit-passport']=editPassport;
+
+// Documentos vinculados à posição da pessoa, preservados mesmo após corrigir seu nome.
+editTree=function(index){
+ const c=client(state.researchId),i=Number(index),family=clone(getFamily(c)),p=family[i];if(!isStaff()||!p)return;
+ const docs=documents.filter(d=>d.client===c.id&&d.treeIndex===i),familyVersion=v('families',c.id),clientVersion=v('clients',c.id);
+ openModal('Editar pessoa na árvore',`${formField('Nome completo','name',p.name,'text','required maxlength="80"')}<label class="field">Situação<select name="confirmed"><option value="false" ${!p.confirmed?'selected':''}>Em análise</option><option value="true" ${p.confirmed?'selected':''}>Confirmado por fonte</option></select></label><label class="field">Fonte documental<textarea name="source" maxlength="500">${esc(p.source||'')}</textarea><small>Obrigatória para confirmar um vínculo.</small></label><section class="stack"><h3>Documentos desta pessoa</h3>${docs.map(d=>`<div class="between wrap"><span>${esc(d.name)} · ${esc(d.status)}</span><a class="btn" href="file.php?id=${encodeURIComponent(d.fileId)}">${icon('download')} Baixar</a></div>`).join('')||'<p class="small muted">Nenhum documento enviado para esta pessoa.</p>'}${safeDriveLink(c,'Abrir pasta do requerente')}${c.driveUrl?'<p class="small muted">O arquivo será enviado para uma subpasta com o nome informado acima, dentro da pasta do requerente. A conta conectada à PASE precisa ter acesso a essa pasta.</p>':'<p class="small muted">Cadastre a pasta do Google Drive no cliente para habilitar o envio.</p>'}<label class="field">Adicionar documento<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.docx,.xlsx" ${c.driveUrl?'':'disabled'}><small>Até 100 MB por envio. PDF, imagens, texto ou arquivos do Office.</small></label></section>${btn('Remover informação desta pessoa','clear-person',String(i),'danger','close')}`,'Salvar pessoa',async f=>{
+  const file=f.get('file');
+  if(file instanceof File&&file.size){
+   if(!f.get('name')?.trim()||f.get('name').trim().toLocaleLowerCase('pt-BR')==='não informado')throw new Error('Informe o nome da pessoa antes de enviar documentos.');
+   if(file.size>104857600)throw new Error('O arquivo deve ter até 100 MB.');
+   f.set('client',c.id);f.set('treeIndex',String(i));f.set('version',String(familyVersion));f.set('clientVersion',String(clientVersion));
+   setBusy(true);try{hydrate(await request('upload-tree-document',f));closeModal();toast('Pessoa salva e documento enviado à pasta no Drive.');}finally{setBusy(false);}
+  }else{p.name=f.get('name');p.confirmed=f.get('confirmed')==='true';p.source=f.get('source');families[c.id]=family;await persist();closeModal();render();}
+ });
+};
+actions['edit-tree']=editTree;

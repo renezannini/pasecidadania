@@ -40,6 +40,7 @@ try {
     if ($_SERVER['REQUEST_METHOD']!=='POST') fail('Método não permitido.',405);
     if ($action==='logout') { $_SESSION=[]; session_destroy(); jsonOut(['ok'=>true]); }
     if ($action==='upload-document') { uploadDocument($u); jsonOut(bootstrapData($u)); }
+    if ($action==='upload-tree-document') { uploadTreeDocument($u); jsonOut(bootstrapData($u)); }
     if ($action==='upload-attachment') { $channel=$_POST['channel']??''; $cid=$channel==='internal'?null:ident($channel); if ($cid) clientPayload($cid); $f=storeUpload($u,$cid,$_FILES['file']??[]); jsonOut(['file'=>$f]); }
     if ($action==='upload-company-document') { uploadCompanyDocument($u); jsonOut(settingsPayload()); }
     if ($action==='refresh-rates') { refreshExchangeRates($u); jsonOut(bootstrapData($u)); }
