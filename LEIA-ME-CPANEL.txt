@@ -1,0 +1,16 @@
+PASE — INSTALAÇÃO NO CPANEL
+
+1. Extraia PASE_cPanel.zip na pasta da aplicação, preservando os arquivos .htaccess.
+2. Ative PHP 8.1+ com PDO MySQL, mbstring e fileinfo.
+3. Crie o banco e o usuário MySQL exclusivos pelo cPanel.
+4. Importe instalacao.sql via phpMyAdmin no banco criado.
+5. Copie app/config.example.php para app/config.local.php e preencha as credenciais do banco. Mantenha production=true.
+6. Ative HTTPS no domínio. A aplicação em produção exige HTTPS.
+7. Permita gravação em storage/uploads e storage/sessions para o PHP. Não use permissões 777.
+8. Configure os limites de upload pelo MultiPHP INI Editor: upload_max_filesize=10M, post_max_size=60M, max_file_uploads=5.
+9. Entre com superadmin e a senha fornecida na solicitação. Crie a equipe e os usuários vinculados aos clientes.
+10. Remova instalacao.sql da hospedagem após importar e mantenha backup privado do banco e dos arquivos.
+
+O pacote não inclui a senha do banco local, sessões, arquivos de clientes ou dados de testes. O usuário inicial está no SQL somente como hash de senha.
+
+Leia README.md para as instruções completas, perfis e limites das funcionalidades.
