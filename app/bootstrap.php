@@ -24,7 +24,7 @@ function startSession(): void {
     if (PHP_SAPI==='cli') return;
     if (config('production') && !https()) { http_response_code(403); exit('Utilize HTTPS para acessar esta aplicação.'); }
     header('Cache-Control: no-store, private'); header('X-Content-Type-Options: nosniff'); header('X-Frame-Options: DENY'); header('Referrer-Policy: same-origin');
-    header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://www.gstatic.com; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://www.googleapis.com https://content.googleapis.com https://apis.google.com; frame-src https://docs.google.com https://accounts.google.com https://apis.google.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
     ini_set('session.use_strict_mode','1'); ini_set('session.use_only_cookies','1');
     $sessionDir=dirname(__DIR__).'/storage/sessions';
     if (!is_dir($sessionDir) && !mkdir($sessionDir,0700,true)) { http_response_code(503); exit('Não foi possível preparar as sessões.'); }

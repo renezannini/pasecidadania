@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/drive-organization.php';
 
 function secretKey(): string { return hash('sha256', (string)config('db_password').'|PASE-GOOGLE-DRIVE', true); }
 function sealSecret(string $value): string {
@@ -30,20 +31,21 @@ function driveRow(): array {
     return $row;
 }
 function settingsPayload(): array {
-    $r=driveRow(); $company=json_decode($r['company_data']?:'{}',true)?:[];
+    $r=driveRow(); $company=json_decode($r['company_data']?:'{}',true)?:[]; unset($company['_drive']);
     $pending=(int)query("SELECT COUNT(*) FROM files WHERE drive_id IS NULL AND storage_name<>''")->fetchColumn();
-    return ['company'=>$company,'drive'=>['email'=>$r['drive_email'],'clientId'=>$r['google_client_id'],'hasSecret'=>(bool)$r['google_client_secret'],'connected'=>(bool)$r['google_refresh_token'],'folderId'=>$r['drive_folder_id'],'folderName'=>$r['drive_folder_name'],'pending'=>$pending], 'companyDocuments'=>query('SELECT d.id,d.file_id,d.title,d.category,d.notes,d.created_at,f.original_name,f.size FROM company_documents d JOIN files f ON f.id=d.file_id ORDER BY d.created_at DESC')->fetchAll()];
+    return ['company'=>$company,'drive'=>['email'=>$r['drive_email'],'clientId'=>$r['google_client_id'],'hasSecret'=>(bool)$r['google_client_secret'],'connected'=>(bool)$r['google_refresh_token'],'folderId'=>$r['drive_folder_id'],'folderName'=>$r['drive_folder_name'],'pending'=>$pending,'organization'=>driveOrganizationPayload()], 'companyDocuments'=>query('SELECT d.id,d.file_id,d.title,d.category,d.notes,d.created_at,f.original_name,f.size FROM company_documents d JOIN files f ON f.id=d.file_id ORDER BY d.created_at DESC')->fetchAll()];
 }
 function saveCompanySettings(array $u,array $d): void {
     admin($u); $out=[];
     foreach(['legalName'=>190,'tradeName'=>190,'document'=>40,'email'=>190,'phone'=>40,'address'=>500,'notes'=>3000] as $k=>$max) $out[$k]=txt($d[$k]??'',$max);
-    query('UPDATE system_settings SET company_data=? WHERE id=1',[encode($out)]); audit($u,'update','settings','company');
+    driveCompanyUpdate(function(array $company)use($out):array{return array_replace($company,$out);}); audit($u,'update','settings','company');
 }
 function saveDriveCredentials(array $u,array $d): void {
     admin($u); $email=txt($d['email']??'',190,true); if (!filter_var($email,FILTER_VALIDATE_EMAIL)) fail('Informe um e-mail válido.');
     $client=txt($d['clientId']??'',300,true); $secret=$d['clientSecret']??''; if (!is_string($secret)||strlen($secret)>500) fail('Credencial inválida.');
     $row=driveRow(); $sealed=$secret!==''?sealSecret($secret):$row['google_client_secret'];
-    query('UPDATE system_settings SET drive_email=?,google_client_id=?,google_client_secret=?,google_refresh_token=NULL,drive_folder_id=NULL WHERE id=1',[$email,$client,$sealed]); audit($u,'update','settings','google-drive');
+    $changed=$client!==$row['google_client_id']||$email!==$row['drive_email']||($secret!==''&&$secret!==openSecret($row['google_client_secret']));
+    query('UPDATE system_settings SET drive_email=?,google_client_id=?,google_client_secret=?,google_refresh_token=? WHERE id=1',[$email,$client,$sealed,$changed?null:$row['google_refresh_token']]); audit($u,'update','settings','google-drive');
 }
 function googleHttp(string $url,array $options=[]): array {
     $ch=curl_init($url); curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_TIMEOUT=>120,CURLOPT_HEADER=>false]+$options);
@@ -104,13 +106,9 @@ function treeDriveFolder(string $clientId,string $person,string $token): string 
     if (($meta['mimeType']??'')!=='application/vnd.google-apps.folder'||($meta['trashed']??false)||!($meta['capabilities']['canAddChildren']??false)) fail('A pasta do requerente não permite o envio de documentos pela conta conectada.',409);
     return ensureDriveFolder($person,$parent,$token);
 }
-function uploadPathToDrive(string $path,string $name,string $mime,?string $clientId=null,string $area='Clientes',?string $treePerson=null): string {
+function uploadPathToDrive(string $path,string $name,string $mime,?string $clientId=null,string $area='Clientes',?string $treePerson=null,?string $memberId=null): string {
     $token=googleAccessToken();
-    if ($treePerson!==null) { if (!$clientId) fail('Informe o requerente.'); $folder=treeDriveFolder($clientId,$treePerson,$token); }
-    else {
-        $root=ensureDriveRoot($token); $folder=ensureDriveFolder($area,$root,$token);
-        if ($clientId) { $c=clientPayload($clientId); $folder=ensureDriveFolder(($c['code']??$clientId).' - '.($c['name']??'Cliente'),$folder,$token); }
-    }
+    $folder=driveUploadDestination($clientId,$area,$treePerson,$memberId,$token);
     $meta=['name'=>$name,'parents'=>[$folder]]; $ch=curl_init('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id&supportsAllDrives=true');
     $post=['metadata'=>new CURLStringFile(encode($meta),'metadata.json','application/json; charset=UTF-8'),'file'=>new CURLFile($path,$mime,$name)];
     curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$post,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>300,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token]]);
@@ -119,6 +117,6 @@ function uploadPathToDrive(string $path,string $name,string $mime,?string $clien
 }
 function migrateDriveFiles(array $u,int $limit=3): int {
     admin($u); $rows=query("SELECT * FROM files WHERE drive_id IS NULL AND storage_name<>'' ORDER BY created_at LIMIT ".max(1,min(5,$limit)))->fetchAll(); $done=0;
-    foreach($rows as $f){$path=dirname(__DIR__).'/storage/uploads/'.$f['storage_name']; if(!is_file($path))continue; $id=uploadPathToDrive($path,$f['original_name'],$f['mime'],$f['client_id']); query("UPDATE files SET drive_id=?,drive_status='ready' WHERE id=?",[$id,$f['id']]); $done++;}
+    foreach($rows as $f){$path=dirname(__DIR__).'/storage/uploads/'.$f['storage_name']; if(!is_file($path))continue; $doc=query("SELECT data FROM documents WHERE JSON_UNQUOTE(JSON_EXTRACT(data,'$.fileId'))=? LIMIT 1",[$f['id']])->fetch();$d=$doc?payload($doc):[];$id=uploadPathToDrive($path,$f['original_name'],$f['mime'],$f['client_id'],'Empresa',$d['person']??null,$d['familyMemberId']??null); query("UPDATE files SET drive_id=?,drive_status='ready' WHERE id=?",[$id,$f['id']]); $done++;}
     if($done)audit($u,'migrate','files',(string)$done); return $done;
 }

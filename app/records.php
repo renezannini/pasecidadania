@@ -201,6 +201,7 @@ function bootstrapData(array $u): array {
     $data['team']=staff($u)?query("SELECT id,name,can_review FROM users WHERE role<>'client' AND active=1 ORDER BY name")->fetchAll():[];
     if(staff($u))$data['handoffs']=handoffPayload($u,true)['requests'];
     $data['familyDirectory']=familyDirectoryPayload($u);
+    if(staff($u)&&!empty($_SESSION['driveNotice'])){$data['driveNotice']=$_SESSION['driveNotice'];unset($_SESSION['driveNotice']);}
     $data['versions']=$versions; $data['user']=$u; $data['csrf']=$_SESSION['csrf']; return $data;
 }
 function commitRecords(array $u,array $input): void {

@@ -25,6 +25,8 @@ try {
         query('DELETE FROM login_attempts WHERE login_key=?',[$key]); audit($u,'login','users',(string)$u['id']); jsonOut(bootstrapData(user()));
     }
     $u=user();
+    // Preparar esquema antes de qualquer transação de cadastro/upload (DDL pode fazer COMMIT implícito).
+    ensureDriveSchema();
     if ($_SERVER['REQUEST_METHOD']==='GET') {
         if ($action==='receivables') jsonOut(receivablesPayload($u));
         if ($action==='handoffs') jsonOut(handoffPayload($u));
@@ -45,8 +47,12 @@ try {
     if ($action==='upload-company-document') { uploadCompanyDocument($u); jsonOut(settingsPayload()); }
     if ($action==='refresh-rates') { refreshExchangeRates($u); jsonOut(bootstrapData($u)); }
     $d=jsonBody();
-    if($action==='save-family-group'){saveFamilyGroup($u,$d);jsonOut(bootstrapData($u));}
-    if($action==='save-family-person'){saveFamilyPerson($u,$d);jsonOut(bootstrapData($u));}
+    if($action==='drive-picker-config'){jsonOut(drivePickerConfig($u));}
+    if($action==='prepare-drive-folders'){driveProvision($u,$d);jsonOut(bootstrapData($u)+['settings'=>staff($u)&&in_array($u['role'],['superadmin','admin'],true)?settingsPayload():null]);}
+    if($action==='save-drive-organization'){saveDriveOrganization($u,$d);jsonOut(settingsPayload());}
+    if($action==='save-family-drive'){saveFamilyDrive($u,$d);jsonOut(bootstrapData($u));}
+    if($action==='save-family-group'){saveFamilyGroup($u,$d);if(!empty($d['id']))driveProvisionAfterSave($u,$d['id']);jsonOut(bootstrapData($u));}
+    if($action==='save-family-person'){saveFamilyPerson($u,$d);if(!empty($d['id']))driveProvisionAfterSave($u,null,$d['id']);jsonOut(bootstrapData($u));}
     if($action==='merge-families'){mergeFamilyGroups($u,$d);jsonOut(bootstrapData($u));}
     if ($action==='save-company-settings') { saveCompanySettings($u,$d); jsonOut(settingsPayload()); }
     if ($action==='save-drive-credentials') { saveDriveCredentials($u,$d); jsonOut(settingsPayload()); }
@@ -65,7 +71,7 @@ try {
     if ($action==='digisac-fill-missing') { fillMissingDigiClient($u,$d); jsonOut(bootstrapData($u)); }
     if ($action==='digisac-client-draft') jsonOut(digisacClientDraft($u,$d));
     if ($action==='link-quote') { linkQuote($u,$d); jsonOut(bootstrapData($u)); }
-    if ($action==='commit') { commitRecords($u,$d); jsonOut(bootstrapData($u)); }
+    if ($action==='commit') { commitRecords($u,$d);foreach($d['operations']??[] as $op)if($op['entity']==='clients'&&($op['action']??'')==='save'&&($p=familyMembership($op['id'])))driveProvisionAfterSave($u,null,$p['id']);jsonOut(bootstrapData($u)); }
     if ($action==='save-user') { saveUser($u,$d); jsonOut(['users'=>listUsers(user())]); }
     if ($action==='password') {
         $hash=query('SELECT password_hash FROM users WHERE id=?',[$u['id']])->fetchColumn();

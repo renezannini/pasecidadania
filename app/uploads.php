@@ -6,7 +6,7 @@ function discardNewUpload(array $created): void {
     }
     if (!empty($created['path'])&&is_file($created['path'])) unlink($created['path']);
 }
-function storeUpload(array $u, ?string $cid, array $f, ?string $treePerson=null, ?array &$created=null): array {
+function storeUpload(array $u, ?string $cid, array $f, ?string $treePerson=null, ?array &$created=null, ?string $memberId=null): array {
     if ($cid) clientAccess($u,$cid); elseif (!staff($u)) fail('Canal não autorizado.',403);
     if (($f['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK) fail('Não foi possível receber o arquivo. Verifique o limite de 100 MB.');
     $max=max(104857600,(int)config('max_upload')); if ($f['size']<1||$f['size']>$max) fail('O arquivo deve ter entre 1 byte e 100 MB.');
@@ -18,7 +18,7 @@ function storeUpload(array $u, ?string $cid, array $f, ?string $treePerson=null,
     $id=uid('f'); $storage=bin2hex(random_bytes(24));
     if (!move_uploaded_file($f['tmp_name'],$dir.'/'.$storage)) fail('Não foi possível armazenar o arquivo.',500);
     try {
-        $driveId=uploadPathToDrive($dir.'/'.$storage,$name,$mime,$cid,$cid?'Clientes':'Empresa',$treePerson);
+        $driveId=uploadPathToDrive($dir.'/'.$storage,$name,$mime,$cid,$cid?'Clientes':'Empresa',$treePerson,$memberId);
         $created=['driveId'=>$driveId,'path'=>$dir.'/'.$storage];
         query("INSERT INTO files(id,client_id,storage_name,drive_id,drive_status,original_name,mime,size,uploaded_by) VALUES(?,?,?,?, 'ready',?,?,?,?)",[$id,$cid,$storage,$driveId,$name,$mime,$f['size'],$u['id']]);
     }
@@ -38,7 +38,6 @@ function uploadTreeDocument(array $u): void {
     $cr=record('clients',$cid,true); if (!$cr) fail('Requerente não encontrado.',404); $c=payload($cr);
     if ((int)($_POST['clientVersion']??-1)!==(int)$cr['version']) fail('O cadastro do requerente mudou. Recarregue antes de enviar.',409);
     if (empty($c['research'])) fail('Pesquisa não contratada.');
-    treeDriveParent((string)($c['driveUrl']??''));
     $r=record('families',$cid,true);
     if ((int)($_POST['version']??-1)!==(int)($r['version']??0)) fail('A árvore foi alterada em outra sessão. Recarregue antes de enviar.',409);
     $family=$r?payload($r):['id'=>$cid,'client'=>$cid,'people'=>array_map(fn($i)=>['name'=>$i===0?$c['name']:'Não informado','confirmed'=>false,'source'=>''],range(0,14))];
@@ -67,7 +66,7 @@ function uploadDocument(array $u): void {
     $person=txt($_POST['person']??'',80,true); $date=day($_POST['date']??'');
     if ($old && !staff($u) && ($old['service']!==$service || $old['person']!==$person)) fail('Preserve o titular e o serviço da solicitação da equipe.');
     if (isset($old['treeIndex'])||isset($old['familyMemberId'])) { $person=$old['person']; $service='pesquisa'; }
-    $f=storeUpload($u,$cid,$_FILES['file']??[],isset($old['treeIndex'])||isset($old['familyMemberId'])?$person:null);
+    $created=null;$f=storeUpload($u,$cid,$_FILES['file']??[],$person,$created,$old['familyMemberId']??null);
     $d=['id'=>$id,'client'=>$cid,'name'=>$f['name'],'person'=>$person,'service'=>$service,'status'=>'Recebido','date'=>$date,'note'=>'Recebido em '.date('d/m/Y H:i').' • aguardando conferência.','size'=>$f['size'],'fileId'=>$f['id']];
     if (isset($old['treeIndex'])) $d['treeIndex']=$old['treeIndex'];
     if (isset($old['familyMemberId'])) $d['familyMemberId']=$old['familyMemberId'];

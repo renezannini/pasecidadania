@@ -22,6 +22,9 @@ function familyDirectoryPayload(array $u): array {
     if(!$ready||!staff($u))return ['available'=>$ready,'groups'=>[],'people'=>[]];
     $groups=query('SELECT * FROM family_groups WHERE merged_into IS NULL ORDER BY name,id')->fetchAll();
     $people=array_map('familyMemberPayload',query('SELECT * FROM family_members ORDER BY id')->fetchAll());
+    $drive=driveOrganization();
+    foreach($groups as &$g)$g['driveUrl']=driveFolderUrl($drive['groups'][$g['id']]['id']??null);unset($g);
+    foreach($people as &$p)$p['driveUrl']=driveFolderUrl($drive['people'][$p['id']]['id']??null);unset($p);
     $missing=(int)query('SELECT COUNT(*) FROM clients c LEFT JOIN family_members p ON p.client_id=c.id WHERE p.id IS NULL')->fetchColumn();
     return ['available'=>true,'groups'=>$groups,'people'=>$people,'unassignedClients'=>$missing];
 }
@@ -126,13 +129,14 @@ function uploadFamilyPersonDocument(array $u): void {
     $id=ident($_POST['familyMemberId']??'');$r=query('SELECT * FROM family_members WHERE id=? FOR UPDATE',[$id])->fetch();if(!$r)fail('Pessoa não encontrada.',404);$p=familyMemberPayload($r);
     if((int)($_POST['memberVersion']??0)!==(int)$r['version'])fail('A pessoa foi alterada. Reabra antes de enviar.',409);
     if($p['placeholder']??false)fail('Preencha o nome da pessoa antes de enviar documentos.');
-    $cid=ident($_POST['client']??'');clientAccess($u,$cid);$link=familyMembership($cid);
-    if(!$link||$link['familyId']!==$r['family_id'])fail('Selecione um requerente desta família.',403);
-    if(($link['isApplicant']??null)!==true)fail('Selecione uma pessoa classificada como requerente.');
-    $cr=record('clients',$cid,true);if((int)($_POST['clientVersion']??0)!==(int)$cr['version'])fail('O cadastro do requerente mudou. Reabra antes de enviar.',409);
-    treeDriveParent((string)(payload($cr)['driveUrl']??''));$created=null;$f=storeUpload($u,$cid,$_FILES['file']??[],$p['name'],$created);
+    $cid=($_POST['client']??'')!==''?ident($_POST['client']):null;
+    if($cid){clientAccess($u,$cid);$link=familyMembership($cid);
+        if(!$link||$link['familyId']!==$r['family_id'])fail('Selecione um cadastro desta família.',403);
+        $cr=record('clients',$cid,true);if((int)($_POST['clientVersion']??0)!==(int)$cr['version'])fail('O cadastro mudou. Reabra antes de enviar.',409);
+    }
+    $created=null;$f=storeUpload($u,$cid,$_FILES['file']??[],$p['name'],$created,$id);
     try{
-        $docId=uid('d');$d=['id'=>$docId,'client'=>$cid,'name'=>$f['name'],'person'=>$p['name'],'familyMemberId'=>$id,'service'=>'pesquisa','status'=>'Recebido','date'=>'','note'=>'Documento da pessoa na árvore familiar • aguardando conferência.','size'=>$f['size'],'fileId'=>$f['id']];
+        $docId=uid('d');$d=['id'=>$docId,'client'=>$cid??'','name'=>$f['name'],'person'=>$p['name'],'familyMemberId'=>$id,'service'=>'pesquisa','status'=>'Recebido','date'=>'','note'=>'Documento da pessoa na árvore familiar • aguardando conferência.','size'=>$f['size'],'fileId'=>$f['id']];
         query('INSERT INTO documents(id,client_id,data) VALUES(?,?,?)',[$docId,$cid,encode($d)]);
         foreach(query('SELECT client_id FROM family_members WHERE family_id=? AND client_id IS NOT NULL',[$r['family_id']])->fetchAll() as $c)invalidateResearch($c['client_id']);
         audit($u,'upload','documents',$docId);db()->commit();
