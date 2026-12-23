@@ -26,6 +26,7 @@ function storeUpload(array $u, ?string $cid, array $f, ?string $treePerson=null,
     return ['id'=>$id,'name'=>$name,'size'=>number_format($f['size']/1024,0,',','.').' KB','url'=>'file.php?id='.$id];
 }
 function uploadTreeDocument(array $u): void {
+    if(isset($_POST['familyMemberId'])){uploadFamilyPersonDocument($u);return;}
     if (!staff($u)) fail('Ação reservada à equipe.',403);
     $cid=ident($_POST['client']??''); clientAccess($u,$cid);
     $index=filter_var($_POST['treeIndex']??null,FILTER_VALIDATE_INT);
@@ -62,13 +63,14 @@ function uploadDocument(array $u): void {
     $cid=ident($_POST['client']??''); clientAccess($u,$cid); $c=clientPayload($cid); $id=($_POST['id']??'')?:uid('d'); ident($id);
     db()->beginTransaction(); query('SELECT id FROM clients ORDER BY id FOR UPDATE')->fetchAll(); $r=record('documents',$id,true); $old=$r?payload($r):null;
     if ($r && ($r['client_id']!==$cid||(int)$r['version']!==(int)($_POST['version']??0))) fail('Documento alterado em outra sessão.',409);
-    $service=choice($_POST['service']??'', ['pesquisa','passaporte']); if (!($service==='pesquisa'?$c['research']:$c['passport'])) fail('Serviço não contratado.');
+    $service=choice($_POST['service']??'', ['pesquisa','passaporte']); if (empty($old['familyMemberId'])&&!($service==='pesquisa'?$c['research']:$c['passport'])) fail('Serviço não contratado.');
     $person=txt($_POST['person']??'',80,true); $date=day($_POST['date']??'');
     if ($old && !staff($u) && ($old['service']!==$service || $old['person']!==$person)) fail('Preserve o titular e o serviço da solicitação da equipe.');
-    if (isset($old['treeIndex'])) { $person=$old['person']; $service='pesquisa'; }
-    $f=storeUpload($u,$cid,$_FILES['file']??[],isset($old['treeIndex'])?$person:null);
+    if (isset($old['treeIndex'])||isset($old['familyMemberId'])) { $person=$old['person']; $service='pesquisa'; }
+    $f=storeUpload($u,$cid,$_FILES['file']??[],isset($old['treeIndex'])||isset($old['familyMemberId'])?$person:null);
     $d=['id'=>$id,'client'=>$cid,'name'=>$f['name'],'person'=>$person,'service'=>$service,'status'=>'Recebido','date'=>$date,'note'=>'Recebido em '.date('d/m/Y H:i').' • aguardando conferência.','size'=>$f['size'],'fileId'=>$f['id']];
     if (isset($old['treeIndex'])) $d['treeIndex']=$old['treeIndex'];
+    if (isset($old['familyMemberId'])) $d['familyMemberId']=$old['familyMemberId'];
     if ($r) query('UPDATE documents SET data=?,version=version+1 WHERE id=?',[encode($d),$id]); else query('INSERT INTO documents(id,client_id,data) VALUES(?,?,?)',[$id,$cid,encode($d)]);
     if ($service==='pesquisa') invalidateResearch($cid); audit($u,'upload','documents',$id); db()->commit();
 }

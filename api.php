@@ -45,6 +45,9 @@ try {
     if ($action==='upload-company-document') { uploadCompanyDocument($u); jsonOut(settingsPayload()); }
     if ($action==='refresh-rates') { refreshExchangeRates($u); jsonOut(bootstrapData($u)); }
     $d=jsonBody();
+    if($action==='save-family-group'){saveFamilyGroup($u,$d);jsonOut(bootstrapData($u));}
+    if($action==='save-family-person'){saveFamilyPerson($u,$d);jsonOut(bootstrapData($u));}
+    if($action==='merge-families'){mergeFamilyGroups($u,$d);jsonOut(bootstrapData($u));}
     if ($action==='save-company-settings') { saveCompanySettings($u,$d); jsonOut(settingsPayload()); }
     if ($action==='save-drive-credentials') { saveDriveCredentials($u,$d); jsonOut(settingsPayload()); }
     if ($action==='migrate-drive-files') { $done=migrateDriveFiles($u,(int)($d['limit']??3)); jsonOut(['migrated'=>$done]+settingsPayload()); }

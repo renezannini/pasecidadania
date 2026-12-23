@@ -9,3 +9,5 @@ Consulte [CPANEL-GITHUB.md](CPANEL-GITHUB.md) para conectar o GitHub ao cPanel e
 Para uma instalação nova, copie app/config.example.php para app/config.local.php e preencha as credenciais exclusivamente no ambiente de destino. Scripts CLI e migrações em scripts/ exigem revisão administrativa antes de executar. Não reinstale o banco sobre uma aplicação em uso.
 
 Credenciais, dados de clientes, backups, documentos e sessões não fazem parte do repositório.
+
+O novo [cadastro de famílias e árvore completa](FAMILIAS.md) exige migração antes de ativar a versão em produção.

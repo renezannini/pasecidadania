@@ -5,6 +5,7 @@ require_once __DIR__.'/quote-contract.php';
 require_once __DIR__.'/receivables.php';
 require_once __DIR__.'/handoffs.php';
 require_once __DIR__.'/digisac-draft.php';
+require_once __DIR__.'/family-directory.php';
 const ENTITIES=['clients','documents','tasks','diary','families','applicantData','intakeData','leads','messages','payments','templates','reports','services','suppliers','quotes','researchPending','researchFindings','alerts','expenses','shipments','exchangeRates','consularCases'];
 // A API mantém suas chaves; os nomes físicos SQL são minúsculos também no Linux.
 function entityTable(string $entity): string {
@@ -31,7 +32,7 @@ function validate(string $e, string $id, array $d, array $u, ?array $old): array
     if (in_array($e,['services','suppliers','expenses','shipments','exchangeRates'],true)) admin($u);
     switch ($e) {
     case 'clients':
-        keys($d,['id','name','email','phone','code','contract','signed','owner','value','paid','due','research','passport','activity','chatClosed','rating','terms','profile','family','services','driveUrl','lastContactAt','leadSource','digisacId']);
+        keys($d,['id','name','email','phone','code','contract','signed','owner','value','paid','due','research','passport','activity','chatClosed','rating','terms','profile','family','services','driveUrl','lastContactAt','leadSource','digisacId','familyId','familyMemberId','familyMemberVersion','applicantAge','isApplicant','isPayer']);
         $d['id']=$id; $d['name']=txt($d['name']??'',100,true); $d['email']=txt($d['email']??'',190,true); if (!filter_var($d['email'],FILTER_VALIDATE_EMAIL)) fail('E-mail inválido.');
         $d['phone']=txt($d['phone']??'',40); $d['code']=txt($d['code']??'',40,true); $d['owner']=txt($d['owner']??'',100,true); $d['terms']=txt($d['terms']??'',10000);
         foreach(['pesquisa'=>'research','passaporte'=>'passport'] as $service=>$key) if ($old && !($d[$key]??null) && !empty($old[$key])) {
@@ -55,6 +56,7 @@ function validate(string $e, string $id, array $d, array $u, ?array $old): array
         $d['services']=array_slice(is_array($d['services']??null)?$d['services']:[],0,30); foreach($d['services'] as &$s){keys($s,['kind','status']);$s=['kind'=>choice($s['kind']??'Cidadania',['Cidadania','Pesquisa','Traduções e apostilamento','Passaporte','AIRE','Vistos']),'status'=>choice($s['status']??'Contratado',['Contratado','Planejado'])];}unset($s);
         foreach(['driveUrl','lastContactAt','leadSource','digisacId'] as $k)$d[$k]=txt($d[$k]??'',500);
         $d['driveUrl']=clientDriveUrl($d['driveUrl']);
+        validateClientFamily($id,$d,$old);
         if (isset($d['rating'])) { $d['rating']=['score'=>(int)number($d['rating']['score']??0,1,5),'comment'=>txt($d['rating']['comment']??'',700)]; }
         if ($d['research']??null) {
             $r=$d['research']; keys($r,['stage','owner','next','updated','approvals','delivered','ownerId','stageOwners','ownerHistory']);
@@ -83,11 +85,13 @@ function validate(string $e, string $id, array $d, array $u, ?array $old): array
         if ($d['contract']===3 && (($d['research']&&!$d['research']['delivered'])||($d['passport']&&!$d['passport']['completed']))) fail('Conclua os serviços antes de encerrar o contrato.');
         break;
     case 'documents':
-        keys($d,['id','client','name','person','service','status','date','note','size','fileId','url','treeIndex']);
+        keys($d,['id','client','name','person','service','status','date','note','size','fileId','url','treeIndex','familyMemberId']);
+        if(isset($old['familyMemberId'])){$d['familyMemberId']=$old['familyMemberId'];$d['person']=$old['person'];$d['service']='pesquisa';}
+        elseif(isset($d['familyMemberId']))fail('Envie o documento pelo cadastro da pessoa.');
         if (isset($old['treeIndex'])) { $d['treeIndex']=$old['treeIndex']; $d['person']=$old['person']; $d['service']='pesquisa'; }
         else { if (isset($d['treeIndex'])) fail('Envie o documento pela pessoa da árvore.'); unset($d['treeIndex']); }
         foreach(['name','person'] as $k) $d[$k]=txt($d[$k]??'',190,true);
-        $d['service']=choice($d['service'],['pesquisa','passaporte']); $c=clientPayload($cid); if (!($d['service']==='pesquisa'?$c['research']:$c['passport'])) fail('O cliente não possui este serviço.');
+        $d['service']=choice($d['service'],['pesquisa','passaporte']); $c=clientPayload($cid); if (empty($old['familyMemberId'])&&!($d['service']==='pesquisa'?$c['research']:$c['passport'])) fail('O cliente não possui este serviço.');
         $d['status']=choice($d['status'],['Aguardando envio','Recebido','Atualizar','Conferido']); $d['date']=day($d['date']??''); $d['note']=txt($d['note']??'',1000); $d['size']=txt($d['size']??'',40);
         unset($d['url']); $d['fileId']=$old['fileId']??null;
         if (in_array($d['status'],['Conferido','Recebido'],true) && !$d['fileId']) fail('Envie o arquivo antes de registrar o recebimento ou a conferência.'); break;
@@ -196,6 +200,7 @@ function bootstrapData(array $u): array {
     }
     $data['team']=staff($u)?query("SELECT id,name,can_review FROM users WHERE role<>'client' AND active=1 ORDER BY name")->fetchAll():[];
     if(staff($u))$data['handoffs']=handoffPayload($u,true)['requests'];
+    $data['familyDirectory']=familyDirectoryPayload($u);
     $data['versions']=$versions; $data['user']=$u; $data['csrf']=$_SESSION['csrf']; return $data;
 }
 function commitRecords(array $u,array $input): void {
@@ -217,6 +222,7 @@ function commitRecords(array $u,array $input): void {
             if (in_array($e,['clients','payments','services','suppliers','expenses','shipments','exchangeRates'],true)) admin($u);
             if (!$r) fail('Registro não encontrado.',404);
             if ($e==='clients' && query('SELECT id FROM users WHERE client_id=?',[$id])->fetch()) fail('Remova ou desvincule os usuários deste cliente antes de excluí-lo.');
+            if($e==='clients'&&familyMembership($id))fail('Este cliente integra uma família. Preserve seu cadastro e histórico.',409);
             if(featureTable('case_handoffs') && (($e==='clients' && query('SELECT id FROM case_handoffs WHERE client_id=? LIMIT 1',[$id])->fetch()) || ($e==='consularCases' && query("SELECT id FROM case_handoffs WHERE entity='consularCases' AND record_id=? LIMIT 1",[$id])->fetch())))fail('Preserve o histórico de responsáveis deste processo/cliente.',409);
             if ($e==='quotes' && !empty($old['processLink'])) fail('Orçamento vinculado não pode ser excluído.',409);
             if ($e==='consularCases' && query("SELECT id FROM quotes WHERE client_id=? AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.processLink.entity'))='consularCases' AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.processLink.id'))=? LIMIT 1",[$r['client_id'],$id])->fetch()) fail('Processo possui orçamento vinculado e não pode ser excluído.',409);
@@ -233,6 +239,7 @@ function commitRecords(array $u,array $input): void {
         if ($r) query("UPDATE `$table` SET data=?,version=version+1 WHERE id=?",[encode($d),$id]);
         elseif ($e==='clients') query('INSERT INTO clients(id,data) VALUES(?,?)',[$id,encode($d)]);
         else query("INSERT INTO `$table` (id,client_id,data) VALUES(?,?,?)",[$id,$cid,encode($d)]);
+        if($e==='clients')syncClientFamily($id,$d);
         if ($e==='payments') $financial[$cid]=true;
         if (in_array($e,['diary','families','reports','intakeData','researchPending','researchFindings'],true)) $invalidate[$cid]=true;
         if ($e==='documents'&&$d['service']==='pesquisa') $invalidate[$cid]=true;
